@@ -80,6 +80,11 @@ PBP_COLUMNS = [
 ]
 
 
+# the derived columns that rating needs; dropping the rest makes repeated ratings much cheaper
+RATING_COLUMNS = ['qb', 'game_id', 'week', 'posteam', 'defteam', 'is_qb', 'two_pt', 'kind', 'cat', 'dropback', 'short',
+                  'pts', 'adj_yds', 'weight']
+
+
 def cqr(value):
     """Map value-above-average per dropback onto the 0-100 CQR scale."""
     return 100.0 / (1.0 + np.exp(-np.asarray(value, dtype=float) / SCALE))

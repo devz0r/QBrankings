@@ -51,11 +51,6 @@ def past_seasons(season: int, data_dir: str) -> dict:
     return out
 
 
-def _roster_row(qb: str, roster: pd.DataFrame):
-    row = roster[roster.gsis_id == qb]
-    return None if row.empty else row.iloc[-1]
-
-
 def rookie_year(r):
     if r is None:
         return None
@@ -65,8 +60,7 @@ def rookie_year(r):
     return None if pd.isna(y) else int(y)
 
 
-def prior_group(qb: str, season: int, roster: pd.DataFrame) -> str:
-    r = _roster_row(qb, roster)
+def prior_group(r, season: int) -> str:
     ry = rookie_year(r)
     if ry is None or ry < season:
         return 'vet'
@@ -74,14 +68,15 @@ def prior_group(qb: str, season: int, roster: pd.DataFrame) -> str:
     return 'first_round_rookie' if not pd.isna(draft) and draft <= 32 else 'other_rookie'
 
 
-def is_young(qb: str, season: int, roster: pd.DataFrame) -> bool:
-    ry = rookie_year(_roster_row(qb, roster))
+def is_young(r, season: int) -> bool:
+    ry = rookie_year(r)
     return ry is not None and 1 <= season - ry <= 3
 
 
 def estimate(current: pd.DataFrame, season: int, roster: pd.DataFrame, data_dir: str) -> pd.DataFrame:
     """`current` has value_raw, denom and optionally se_raw per QB id for this season so far."""
     past = past_seasons(season, data_dir).get(1)
+    roster_rows = {r['gsis_id']: r for r in roster[roster.gsis_id.isin(current.index)].to_dict('records')}
     rows = []
     for qb, cur in current.iterrows():
         v, n = (0.0 if pd.isna(cur.value_raw) else float(cur.value_raw)), float(cur.denom or 0.0)
@@ -89,11 +84,11 @@ def estimate(current: pd.DataFrame, season: int, roster: pd.DataFrame, data_dir:
         if past is not None and qb in past.index:
             h = HISTORY_WEIGHT * max(0.0, 1 - n / FADE_DROPBACKS)
             hist_w = h * float(past.at[qb, 'denom'])
-            bonus = YOUNG_BONUS if is_young(qb, season, roster) else 0.0
+            bonus = YOUNG_BONUS if is_young(roster_rows.get(qb), season) else 0.0
             hist_num = hist_w * (float(past.at[qb, 'value_raw']) + bonus)
             past_se = past.at[qb, 'se_raw']
             hist_var = 0.0 if pd.isna(past_se) else (hist_w * float(past_se)) ** 2
-        mu = PRIOR[prior_group(qb, season, roster)]
+        mu = PRIOR[prior_group(roster_rows.get(qb), season)]
         total = n + hist_w + REGRESS_DROPBACKS
         value = (n * v + hist_num + REGRESS_DROPBACKS * mu) / total
         now_se = 0.0 if pd.isna(cur.get('se_raw')) else float(cur['se_raw'])

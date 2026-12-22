@@ -63,6 +63,7 @@
     return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
   }
 
+  const requests = new Map();
   async function getJSON(path) {
     const embedded = window.CQR_DATA;
     if (embedded) {
@@ -71,9 +72,16 @@
       if (path === 'holdout') return embedded.holdout;
       return embedded.seasons[path];
     }
-    const res = await fetch(`data/${path}.json`, { cache: 'no-cache' });
-    if (!res.ok) throw new Error(`Couldn't load data/${path}.json (${res.status})`);
-    return res.json();
+    // Each file is fetched once per visit, so going back to a season is instant. Failures aren't remembered.
+    if (!requests.has(path)) {
+      const request = fetch(`data/${path}.json`, { cache: 'no-cache' }).then((res) => {
+        if (!res.ok) throw new Error(`Couldn't load data/${path}.json (${res.status})`);
+        return res.json();
+      });
+      request.catch(() => requests.delete(path));
+      requests.set(path, request);
+    }
+    return requests.get(path);
   }
 
   // ---------- mode: this season's CQR, or the best-QB (talent) estimate ----------
@@ -272,6 +280,7 @@
       const tr = el('tr', { class: 'row' + (isRanked(x) ? '' : ' unq'), tabindex: 0, 'aria-expanded': open ? 'true' : 'false',
         onclick: () => toggle(x.id), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(x.id); } } },
       COLS.map((c) => el('td', { class: c.cls }, c.cell(x))));
+      tr.dataset.id = x.id;
       rows.push(tr);
       if (open) rows.push(detailRow(x));
     };
@@ -292,8 +301,11 @@
   }
 
   function toggle(id) {
-    if (state.open.has(id)) state.open.delete(id); else state.open.add(id);
-    renderBoard();
+    // Open or close just this row instead of redrawing the table.
+    const row = document.querySelector(`#board-body tr.row[data-id="${id}"]`);
+    if (state.open.delete(id)) row.nextElementSibling.remove();
+    else { state.open.add(id); row.after(detailRow(state.data.qbs.find((x) => x.id === id))); }
+    row.setAttribute('aria-expanded', String(state.open.has(id)));
   }
 
   // ---------- detail ----------
@@ -623,13 +635,15 @@
     const body = document.getElementById('board-body');
     body.style.opacity = '0.5';
     try {
-      state.full = await getJSON(String(season));
       state.season = season;
+      const data = await getJSON(String(season));
+      if (state.season !== season) return;   // a newer pick is loading
+      state.full = data;
       state.open.clear();
       renderSeason();
       renderLive(state.full);
     } catch (err) {
-      body.replaceChildren(el('tr', {}, el('td', { class: 'empty', colspan: COLS.length, text: err.message })));
+      if (state.season === season) body.replaceChildren(el('tr', {}, el('td', { class: 'empty', colspan: COLS.length, text: err.message })));
     } finally {
       body.style.opacity = '';
     }
@@ -653,6 +667,7 @@
     toggleAll.checked = state.showAll;
     toggleAll.addEventListener('change', () => { state.showAll = toggleAll.checked; store('showAll', state.showAll); renderView(); });
     document.getElementById('search').addEventListener('input', (e) => { state.query = e.target.value; renderView(); });
+    const track = ['validation', 'holdout'].map((f) => getJSON(f).catch(() => null));   // load alongside the rankings
     try {
       state.index = await getJSON('index');
     } catch (err) {
@@ -664,8 +679,8 @@
     sel.value = state.index.current;
     sel.addEventListener('change', () => loadSeason(Number(sel.value)));
     await loadSeason(state.index.current);
-    try { renderTrack(await getJSON('validation')); } catch (e) { /* track record is optional */ }
-    try { renderHoldout(await getJSON('holdout')); } catch (e) { /* holdout results are optional */ }
+    renderTrack(await track[0]);   // both skip quietly if their file is missing
+    renderHoldout(await track[1]);
   }
 
   init();

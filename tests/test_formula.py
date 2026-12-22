@@ -230,3 +230,10 @@ def test_live_check_scores_only_games_after_the_freeze():
     assert lc['scored_from_week'] == 7 and lc['early_through_week'] == 6 and lc['independent']
     assert live_check(x[x.week <= 9], 2026) is None      # needs four weeks after the freeze
     assert not live_check(x, 2025)['independent']
+
+
+def test_batched_correlation_matches_numpy():
+    from qbrank.live import _row_corr
+    rng = np.random.default_rng(1)
+    a, b = rng.normal(size=(20, 30)), rng.normal(size=(20, 30))
+    assert _row_corr(a, b) == pytest.approx([np.corrcoef(x, y)[0, 1] for x, y in zip(a, b)])

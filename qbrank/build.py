@@ -11,6 +11,8 @@ import datetime as dt
 import json
 import math
 import os
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import nullcontext
 
 import numpy as np
 import pandas as pd
@@ -79,12 +81,12 @@ def _ratings(x: pd.DataFrame, reg: pd.DataFrame):
     return r, q, pairs
 
 
-def _box_dict(b: pd.Series) -> dict:
+def _box_dict(b: dict) -> dict:
     ints = ['att', 'cmp', 'pass_yds', 'pass_td', 'ints', 'sacks', 'sack_yds', 'rush_att', 'rush_yds', 'rush_td',
             'fumbles', 'fumbles_lost']
     d = {k: int(b[k]) for k in ints}
-    d.update(rating=_round(b.rating), anya=_round(b.anya, 2), cmp_pct=_round(b.cmp_pct), ypa=_round(b.ypa, 2),
-             cpoe=_round(b.cpoe))
+    d.update(rating=_round(b['rating']), anya=_round(b['anya'], 2), cmp_pct=_round(b['cmp_pct']), ypa=_round(b['ypa'], 2),
+             cpoe=_round(b['cpoe']))
     return d
 
 
@@ -114,28 +116,30 @@ def sanity_check(r: pd.DataFrame, sbox: pd.DataFrame) -> dict:
     return {'pairs': pairs, 'out_of_order': out_of_order}
 
 
-def _game_rows(qb, q, games_meta, gscore, gbox):
-    rows = []
-    for gid in q.loc[q.qb == qb].sort_values('week').game_id.unique():
-        m = games_meta.loc[gid]
-        team = q.loc[(q.qb == qb) & (q.game_id == gid), 'posteam'].iloc[0]
-        home = team == m.home_team
-        pf, pa = (m.home_score, m.away_score) if home else (m.away_score, m.home_score)
+def _game_logs(q, games_meta) -> dict:
+    """Every QB's game log, oldest first."""
+    order = q.groupby(['qb', 'game_id'], sort=False).agg(week=('week', 'first'), team=('posteam', 'first')).sort_values('week')
+    scores = F.rate(q, prior=F.GAME_PRIOR_DROPBACKS, by=('qb', 'game_id'))[['cqr', 'dropbacks', 'total']].to_dict('index')
+    boxes = box(q, by=('qb', 'game_id')).to_dict('index')
+    games = games_meta.to_dict('index')
+    logs = {}
+    for (qb, gid), team in zip(order.index, order.team):
+        m, s = games[gid], scores[(qb, gid)]
+        home = team == m['home_team']
+        pf, pa = (m['home_score'], m['away_score']) if home else (m['away_score'], m['home_score'])
         res = 'W' if pf > pa else ('L' if pf < pa else 'T')
-        s = gscore.loc[(qb, gid)]
-        b = gbox.loc[(qb, gid)]
-        rows.append({'week': int(m.week), 'team': team, 'opp': m.away_team if home else m.home_team, 'home': bool(home),
-                     'result': f'{res} {int(pf)}-{int(pa)}', 'cqr': _score(s.cqr), 'dropbacks': int(s.dropbacks),
-                     'value': _round(s.total, 1), **_box_dict(b)})
-    return rows
+        logs.setdefault(qb, []).append({
+            'week': int(m['week']), 'team': team, 'opp': m['away_team'] if home else m['home_team'], 'home': bool(home),
+            'result': f'{res} {int(pf)}-{int(pa)}', 'cqr': _score(s['cqr']), 'dropbacks': int(s['dropbacks']),
+            'value': _round(s['total'], 1), **_box_dict(boxes[(qb, gid)])})
+    return logs
 
 
-def _entries(r, q, games, history, names, short_names) -> list[dict]:
+def _entries(r, q, sbox, games, history, names, short_names) -> list[dict]:
     """One JSON row per QB: rating, margin, components, box score, weekly history and game log."""
-    gscore = F.rate(q, prior=F.GAME_PRIOR_DROPBACKS, by=('qb', 'game_id'))
-    gbox = box(q, by=('qb', 'game_id'))
-    sbox = box(q)
+    boxes = sbox.to_dict('index')
     meta = games.drop_duplicates('game_id').set_index('game_id')[['week', 'home_team', 'away_team', 'home_score', 'away_score']]
+    logs = _game_logs(q, meta)
 
     qbs = []
     for qb, row in r.sort_values('cqr', ascending=False).iterrows():
@@ -148,7 +152,7 @@ def _entries(r, q, games, history, names, short_names) -> list[dict]:
             'id': qb,
             'name': names.get(qb) or short_names.get(qb, qb),
             'team': row.team,
-            'teams': list(dict.fromkeys(q.loc[q.qb == qb].sort_values('week').posteam)),
+            'teams': list(dict.fromkeys(g['team'] for g in logs[qb])),
             'rank': None if pd.isna(row['rank']) else int(row['rank']),
             'qualified': bool(row.qualified),
             'cqr': _score(row.cqr),
@@ -160,9 +164,9 @@ def _entries(r, q, games, history, names, short_names) -> list[dict]:
             'plays': int(row.plays),
             'pts_per_game': _round(row.total / n_games, 2),
             'components': {k: _round(row[k] / n_games, 2) for k in ('passing', 'rushing', 'sacks', 'schedule')},
-            'box': _box_dict(sbox.loc[qb]),
+            'box': _box_dict(boxes[qb]),
             'history': history.get(qb, []),
-            'games_log': _game_rows(qb, q, meta, gscore, gbox),
+            'games_log': logs[qb],
         })
     return qbs
 
@@ -205,13 +209,15 @@ def build_playoffs(pbp, reg_plays, reg_valued, ids, names) -> dict | None:
                                                'rank': None if pd.isna(row['rank']) else int(row['rank'])})
     short_names = q.groupby('qb')['name'].agg(lambda s: s.mode().iloc[0])
     first = int(reg_plays.week.max()) + 1
-    qbs = _entries(rated(q), q, post, history, names, short_names)
+    qbs = _entries(rated(q), q, box(q), post, history, names, short_names)
     return {'weeks': weeks, 'round_names': {str(w): ROUNDS[min(w - first, 3)] for w in weeks},
             'through_round': ROUNDS[min(weeks[-1] - first, 3)], 'last_game_date': str(post.game_date.max()),
             'games_played': int(post.game_id.nunique()), 'qbs': qbs}
 
 
-def build_season(season: int, cache_dir: str = '.cache', out_dir: str = SITE_DATA) -> dict:
+def compute_season(season: int, cache_dir: str = '.cache') -> tuple[dict, dict]:
+    """Everything that depends on this season alone: the payload, plus the inputs for the best-QB estimate.
+    Seasons are independent here, so a full rebuild can run them in parallel."""
     pbp = load_pbp(season, cache_dir)
     reg = pbp[(pbp.season_type == 'REG') & pbp.week.notna()].copy()
     if reg.empty:
@@ -229,41 +235,33 @@ def build_season(season: int, cache_dir: str = '.cache', out_dir: str = SITE_DAT
     # season-to-date ratings as of each week
     history = {}
     prev_rank = {}
-    prev_talent_rank = {}
+    prev = None
+    slim, games = x[F.RATING_COLUMNS], reg[['game_id', 'week', 'home_team', 'away_team']].drop_duplicates('game_id')
     for w in weeks:
-        rw, _, _ = _ratings(x[x.week <= w], reg[reg.week <= w])
+        rw = r if w == weeks[-1] else _ratings(slim[slim.week <= w], games[games.week <= w])[0]
         for qb, row in rw.iterrows():
             history.setdefault(qb, []).append({'week': w, 'cqr': _score(row.cqr),
                                                'rank': None if pd.isna(row['rank']) else int(row['rank'])})
         if len(weeks) > 1 and w == weeks[-2]:
             prev_rank = rw['rank'].dropna().astype(int).to_dict()
-            prev_cur = pd.DataFrame({'value_raw': (rw.total / rw.denom).where(rw.denom > 0), 'denom': rw.denom})
-            prev_talent_rank = _talent_ranks(T.estimate(prev_cur, season, roster, out_dir), rw)
+            prev = pd.DataFrame({'value_raw': (rw.total / rw.denom).where(rw.denom > 0), 'denom': rw.denom,
+                                 'qualified': rw.qualified})
 
     cur = pd.DataFrame({'value_raw': (r.total / r.denom).where(r.denom > 0), 'denom': r.denom,
-                        'se_raw': raw_se(q, r)})
-    tal = T.estimate(cur, season, roster, out_dir)
-    talent_rank = _talent_ranks(tal, r)
+                        'se_raw': raw_se(q, r), 'qualified': r.qualified})
     r['se'] = cqr_se(q, r)
 
-    qbs = _entries(r, q, reg, history, names, short_names)
+    sbox = box(q)
+    qbs = _entries(r, q, sbox, reg, history, names, short_names)
     for e in qbs:
         qb = e['id']
-        lo, hi = score_range(tal.at[qb, 'value'], tal.at[qb, 'se'])
         e['prev_rank'] = prev_rank.get(qb)
         e['value_raw'] = _round(cur.at[qb, 'value_raw'], 4)
         e['se_raw'] = _round(cur.at[qb, 'se_raw'], 4)
         e['denom'] = _round(r.at[qb, 'denom'], 1)
-        e['talent'] = {'cqr': _score(tal.at[qb, 'cqr']), 'range': [_score(lo), _score(hi)],
-                       'value': _round(tal.at[qb, 'value'], 4), 'se': _round(tal.at[qb, 'se'], 4),
-                       'rank': talent_rank.get(qb), 'prev_rank': prev_talent_rank.get(qb),
-                       'listed': bool(tal.at[qb, 'evidence'] >= T.MIN_EVIDENCE),
-                       'evidence': _round(tal.at[qb, 'evidence'], 0),
-                       'share_season': _round(tal.at[qb, 'share_season'], 3),
-                       'share_history': _round(tal.at[qb, 'share_history'], 3)}
 
     base = F.baselines(x)
-    audit = sanity_check(r, box(q))
+    audit = sanity_check(r, sbox)
     payload = {
         'season': season,
         'season_type': 'REG',
@@ -280,8 +278,36 @@ def build_season(season: int, cache_dir: str = '.cache', out_dir: str = SITE_DAT
         'playoffs': build_playoffs(pbp, x, q, ids, names),
         'qbs': qbs,
     }
+    return payload, {'current': cur, 'previous': prev, 'roster': roster}
+
+
+def finish_season(payload: dict, inputs: dict, out_dir: str = SITE_DATA) -> dict:
+    """Add the best-QB estimate, which reads last season's finished file, and write the season."""
+    season, roster, cur, prev = payload['season'], inputs['roster'], inputs['current'], inputs['previous']
+    tal = T.estimate(cur, season, roster, out_dir)
+    rank = _talent_ranks(tal, cur)
+    prev_rank = {} if prev is None else _talent_ranks(T.estimate(prev, season, roster, out_dir), prev)
+    for e in payload['qbs']:
+        t = tal.loc[e['id']]
+        lo, hi = score_range(t.value, t.se)
+        e['talent'] = {'cqr': _score(t.cqr), 'range': [_score(lo), _score(hi)],
+                       'value': _round(t.value, 4), 'se': _round(t.se, 4),
+                       'rank': rank.get(e['id']), 'prev_rank': prev_rank.get(e['id']),
+                       'listed': bool(t.evidence >= T.MIN_EVIDENCE),
+                       'evidence': _round(t.evidence, 0),
+                       'share_season': _round(t.share_season, 3),
+                       'share_history': _round(t.share_history, 3)}
     _write_if_changed(os.path.join(out_dir, f'{season}.json'), payload)
     return payload
+
+
+def build_season(season: int, cache_dir: str = '.cache', out_dir: str = SITE_DATA) -> dict:
+    return finish_season(*compute_season(season, cache_dir), out_dir)
+
+
+def season_pool(n_seasons: int) -> ProcessPoolExecutor:
+    """One worker per core, up to four: each holds a season of play-by-play in memory."""
+    return ProcessPoolExecutor(max_workers=max(1, min(n_seasons, os.cpu_count() or 1, 4)))
 
 
 def _write_if_changed(path: str, payload: dict):
@@ -323,14 +349,16 @@ def main(argv=None):
     season = args.season or current_season()
     seasons = range(FIRST_SEASON, season + 1) if args.all else [season]
     built = None
-    for s in seasons:
-        try:
-            p = build_season(s, args.cache, args.out)
-            built = s
-            print(f'{s}: through week {p["through_week"]}, {len(p["qbs"])} QBs')
-        except (FileNotFoundError, ValueError) as err:
-            # e.g. early September before the new season's first game
-            print(f'{s}: skipped ({err})')
+    with season_pool(len(seasons)) if len(seasons) > 1 else nullcontext() as pool:
+        jobs = {s: pool.submit(compute_season, s, args.cache) for s in seasons} if pool else {}
+        for s in seasons:   # oldest first: each season's best-QB estimate reads the one before it
+            try:
+                p = finish_season(*(jobs[s].result() if pool else compute_season(s, args.cache)), args.out)
+                built = s
+                print(f'{s}: through week {p["through_week"]}, {len(p["qbs"])} QBs', flush=True)
+            except (FileNotFoundError, ValueError) as err:
+                # e.g. early September before the new season's first game
+                print(f'{s}: skipped ({err})')
     idx = write_index(args.out, built)
     print(f'index: current={idx["current"]} seasons={idx["seasons"][0]}..{idx["seasons"][-1]}')
 

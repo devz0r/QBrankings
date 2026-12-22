@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 
 from . import formula as F
-from .build import SITE_DATA, qb_ids, sanity_check, _ratings
+from .build import SITE_DATA, qb_ids, sanity_check, season_pool, _ratings
 from .data import RELEASES, _download, load_pbp, load_roster
 from .stats import box
 
@@ -67,55 +67,64 @@ def _qbr(cache):
     return wk[wk.season_type == 'Regular'], ss[ss.season_type == 'Regular']
 
 
-def run(first, last, cache='.cache', out_dir=SITE_DATA):
-    qbr_week, qbr_season = _qbr(cache)
-    split = {k: [] for k in METRICS}
-    yoy = {k: [] for k in METRICS}
-    win = {k: [] for k in METRICS}
-    seasons, pairs, misses, prev = [], 0, [], None
-    for season in range(first, last + 1):
-        pbp = load_pbp(season, cache, max_age_hours=24 * 365)
-        reg = pbp[pbp.season_type == 'REG']
-        roster = load_roster(season, cache, max_age_hours=24 * 365)
-        names = roster.dropna(subset=['gsis_id']).drop_duplicates('gsis_id', keep='last').set_index('gsis_id').full_name
-        x = F.select_plays(reg, qb_ids(reg, roster))
-        m = _metrics(x)
-        m['qbr'] = qbr_season[qbr_season.season == season].drop_duplicates('gsis').set_index('gsis').qbr_total.reindex(m.index)
-        halves = []
-        for parity in (1, 0):
-            h = _metrics(x[x.week % 2 == parity])
-            wk = qbr_week[(qbr_week.season == season) & (qbr_week.game_week % 2 == parity)].dropna(subset=['gsis'])
-            h['qbr'] = wk.groupby('gsis').apply(
-                lambda s: np.average(s.qbr_total, weights=s.qb_plays.clip(lower=1)), include_groups=False).reindex(h.index)
-            halves.append(h)
-        j = halves[0].join(halves[1], lsuffix='1', rsuffix='2', how='inner')
-        j = j[(j.plays1 >= MIN_HALF_PLAYS) & (j.plays2 >= MIN_HALF_PLAYS)]
-        games = reg.drop_duplicates('game_id')[['game_id', 'home_team', 'away_team', 'home_score', 'away_score']]
-        q_all = x[x.is_qb]
-        wins = _team_win_pct(q_all, games)
-        full = m[m.plays >= MIN_PLAYS]
-        for k in METRICS:
-            split[k].append(_corr(j[k + '1'], j[k + '2']))
-            win[k].append(_corr(full[k], wins.reindex(full.index)))
-            if prev is not None:
-                jj = prev.join(full, lsuffix='0', rsuffix='1', how='inner')
-                yoy[k].append(_corr(jj[k + '0'], jj[k + '1']))
-        prev = full
+def _season(season, cache, qbr_week, qbr_season):
+    """One season's share of the back-test (independent of the others, so seasons run in parallel)."""
+    pbp = load_pbp(season, cache, max_age_hours=24 * 365)
+    reg = pbp[pbp.season_type == 'REG']
+    roster = load_roster(season, cache, max_age_hours=24 * 365)
+    names = roster.dropna(subset=['gsis_id']).drop_duplicates('gsis_id', keep='last').set_index('gsis_id').full_name
+    x = F.select_plays(reg, qb_ids(reg, roster))
+    m = _metrics(x)
+    m['qbr'] = qbr_season[qbr_season.season == season].drop_duplicates('gsis').set_index('gsis').qbr_total.reindex(m.index)
+    halves = []
+    for parity in (1, 0):
+        h = _metrics(x[x.week % 2 == parity])
+        wk = qbr_week[(qbr_week.season == season) & (qbr_week.game_week % 2 == parity)].dropna(subset=['gsis'])
+        h['qbr'] = wk.groupby('gsis').apply(
+            lambda s: np.average(s.qbr_total, weights=s.qb_plays.clip(lower=1)), include_groups=False).reindex(h.index)
+        halves.append(h)
+    j = halves[0].join(halves[1], lsuffix='1', rsuffix='2', how='inner')
+    j = j[(j.plays1 >= MIN_HALF_PLAYS) & (j.plays2 >= MIN_HALF_PLAYS)]
+    games = reg.drop_duplicates('game_id')[['game_id', 'home_team', 'away_team', 'home_score', 'away_score']]
+    wins = _team_win_pct(x[x.is_qb], games)
+    full = m[m.plays >= MIN_PLAYS]
 
-        r, q, _ = _ratings(x, reg)
-        audit = sanity_check(r, box(q))
-        pairs += audit['pairs']
-        misses += [{'season': season, 'better_box': names.get(a['better_box'], a['better_box']),
+    r, q, _ = _ratings(x, reg)
+    audit = sanity_check(r, box(q))
+    ranked = r[r.qualified].sort_values('cqr', ascending=False)
+    mvp = AP_MVP.get(season)
+    return {
+        'full': full,
+        'split': {k: _corr(j[k + '1'], j[k + '2']) for k in METRICS},
+        'win': {k: _corr(full[k], wins.reindex(full.index)) for k in METRICS},
+        'pairs': audit['pairs'],
+        'misses': [{'season': season, 'better_box': names.get(a['better_box'], a['better_box']),
                     'ranked_higher': names.get(a['ranked_higher'], a['ranked_higher']), 'gap': a['gap']}
-                   for a in audit['out_of_order']]
-        top = r[r.qualified].sort_values('cqr', ascending=False).head(5)
-        mvp = AP_MVP.get(season)
-        ranked = r[r.qualified].sort_values('cqr', ascending=False)
-        mvp_rank = next((i + 1 for i, qb in enumerate(ranked.index) if names.get(qb) == mvp), None)
-        seasons.append({'season': season, 'top': [{'name': names.get(i, i), 'team': t.team, 'cqr': round(float(t.cqr), 1)}
-                                                  for i, t in top.iterrows()],
-                        'mvp': mvp, 'mvp_rank': mvp_rank})
-        print(f'{season}: #1 {seasons[-1]["top"][0]["name"]}, MVP rank {mvp_rank}')
+                   for a in audit['out_of_order']],
+        'summary': {'season': season, 'top': [{'name': names.get(i, i), 'team': t.team, 'cqr': round(float(t.cqr), 1)}
+                                              for i, t in ranked.head(5).iterrows()],
+                    'mvp': mvp,
+                    'mvp_rank': next((i + 1 for i, qb in enumerate(ranked.index) if names.get(qb) == mvp), None)},
+    }
+
+
+def run(first, last, cache='.cache', out_dir=SITE_DATA):
+    qbr = _qbr(cache)
+    years = range(first, last + 1)
+    with season_pool(len(years)) as pool:
+        done = [job.result() for job in [pool.submit(_season, y, cache, *qbr) for y in years]]
+    split = {k: [d['split'][k] for d in done] for k in METRICS}
+    win = {k: [d['win'][k] for d in done] for k in METRICS}
+    yoy = {k: [] for k in METRICS}
+    for before, after in zip(done, done[1:]):
+        jj = before['full'].join(after['full'], lsuffix='0', rsuffix='1', how='inner')
+        for k in METRICS:
+            yoy[k].append(_corr(jj[k + '0'], jj[k + '1']))
+    pairs = sum(d['pairs'] for d in done)
+    misses = [m for d in done for m in d['misses']]
+    seasons = [d['summary'] for d in done]
+    for s in seasons:
+        print(f'{s["season"]}: #1 {s["top"][0]["name"]}, MVP rank {s["mvp_rank"]}')
 
     result = {
         'seasons_tested': [first, last],

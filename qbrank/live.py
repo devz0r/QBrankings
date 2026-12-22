@@ -29,17 +29,24 @@ def _metrics(x: pd.DataFrame) -> pd.DataFrame:
                          'epa': q.groupby('qb').epa.mean()})
 
 
+def _row_corr(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Correlation of each row of `a` with the same row of `b`."""
+    a = a - a.mean(axis=1, keepdims=True)
+    b = b - b.mean(axis=1, keepdims=True)
+    return (a * b).sum(axis=1) / np.sqrt((a * a).sum(axis=1) * (b * b).sum(axis=1))
+
+
 def _pair(a: pd.DataFrame, b: pd.DataFrame):
     """Correlation of each metric between two samples, plus 95% intervals on CQR minus each other metric."""
     j = a.join(b, lsuffix='1', rsuffix='2', how='inner')
     j = j[(j.plays1 >= MIN_PLAYS) & (j.plays2 >= MIN_PLAYS)].dropna()
     if len(j) < 10:
         return {k: None for k in METRICS}, {}, len(j)
-    corr = lambda t: {k: float(np.corrcoef(t[k + '1'], t[k + '2'])[0, 1]) for k in METRICS}
-    rng = np.random.default_rng(11)
-    boots = pd.DataFrame([corr(j.iloc[rng.integers(0, len(j), len(j))]) for _ in range(1000)])
-    ci = {k: [round(float(v), 3) for v in np.nanpercentile(boots.cqr - boots[k], [2.5, 97.5])] for k in METRICS if k != 'cqr'}
-    return {k: round(v, 3) for k, v in corr(j).items()}, ci, len(j)
+    point = {k: round(float(np.corrcoef(j[k + '1'], j[k + '2'])[0, 1]), 3) for k in METRICS}
+    draws = np.random.default_rng(11).integers(0, len(j), (1000, len(j)))   # one row of QBs per resample
+    boots = {k: _row_corr(j[k + '1'].values[draws], j[k + '2'].values[draws]) for k in METRICS}
+    ci = {k: [round(float(v), 3) for v in np.nanpercentile(boots['cqr'] - boots[k], [2.5, 97.5])] for k in METRICS if k != 'cqr'}
+    return point, ci, len(j)
 
 
 def live_check(x: pd.DataFrame, season: int) -> dict | None:

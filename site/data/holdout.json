@@ -19,50 +19,50 @@
   {
    "key": "cqr",
    "label": "CQR",
-   "split_half": 0.554,
-   "year_to_year": 0.391,
-   "win_pct": 0.758,
+   "split_half": 0.549,
+   "year_to_year": 0.388,
+   "win_pct": 0.755,
    "diff_ci": null
   },
   {
    "key": "epa",
    "label": "EPA per play",
-   "split_half": 0.529,
-   "year_to_year": 0.392,
-   "win_pct": 0.77,
+   "split_half": 0.52,
+   "year_to_year": 0.393,
+   "win_pct": 0.771,
    "diff_ci": [
     [
-     -0.041,
-     0.101
+     -0.039,
+     0.103
     ],
     [
      -0.07,
-     0.073
+     0.067
     ],
     [
-     -0.039,
-     0.013
+     -0.043,
+     0.01
     ]
    ]
   },
   {
    "key": "qbr",
    "label": "ESPN Total QBR",
-   "split_half": 0.589,
-   "year_to_year": 0.352,
-   "win_pct": 0.7,
+   "split_half": 0.588,
+   "year_to_year": 0.375,
+   "win_pct": 0.696,
    "diff_ci": [
     [
-     -0.117,
-     0.048
+     -0.123,
+     0.049
     ],
     [
-     -0.096,
-     0.162
+     -0.12,
+     0.138
     ],
     [
-     0.003,
-     0.123
+     0.011,
+     0.113
     ]
    ]
   },
@@ -75,15 +75,15 @@
    "diff_ci": [
     [
      0.007,
-     0.142
+     0.137
     ],
     [
      -0.024,
-     0.162
+     0.156
     ],
     [
      0.013,
-     0.082
+     0.076
     ]
    ]
   },
@@ -95,16 +95,16 @@
    "win_pct": 0.653,
    "diff_ci": [
     [
-     0.115,
-     0.317
+     0.107,
+     0.31
     ],
     [
-     -0.033,
-     0.228
+     -0.029,
+     0.222
     ],
     [
-     0.042,
-     0.168
+     0.04,
+     0.163
     ]
    ]
   }
@@ -142,5 +142,6 @@
     "win_pct": 0.749
    }
   }
- }
+ },
+ "data_note": "Re-scored Dec 22, 2026 after nflverse revised its expected points model; same frozen weights."
 }

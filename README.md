@@ -54,7 +54,7 @@ CQR = 100 ÷ (1 + e^(−V ÷ 0.085))
 
 Counted plays: pass attempts, sacks, scrambles, designed runs (including sneaks), botched snaps,
 two-point tries and drawn defensive pass interference. Ignored: kneel-downs, spikes and plays wiped out by
-any other penalty. Regular season only.
+any other penalty. The main rankings are regular season only; playoffs get their own view.
 
 What CQR measures is **opponent-adjusted quarterback production**. It removes recovery luck, teammates'
 penalties and schedule, but pass protection, drops, receivers and play design still show up in it, as they
@@ -88,11 +88,13 @@ scored on 2021-2025. Paired bootstrap 95% intervals on the difference (CQR minus
 
 | Rating | Split-half | Year to year | Correlation with win % |
 |---|---|---|---|
-| **CQR v1.1** | 0.554 | 0.391 | 0.758 |
-| EPA per play | 0.529 (n.s.) | 0.392 (n.s.) | 0.770 (n.s.) |
-| ESPN Total QBR | 0.589 (n.s.) | 0.352 (n.s.) | 0.700 (CQR ahead, narrowly) |
+| **CQR v1.1** | 0.549 | 0.388 | 0.755 |
+| EPA per play | 0.520 (n.s.) | 0.393 (n.s.) | 0.771 (n.s.) |
+| ESPN Total QBR | 0.588 (n.s.) | 0.375 (n.s.) | 0.696 (CQR ahead, narrowly) |
 | ANY/A | 0.484 (CQR ahead) | 0.339 (n.s.) | 0.709 (CQR ahead) |
 | Passer rating | 0.348 (CQR ahead) | 0.315 (n.s.) | 0.653 (CQR ahead) |
+
+Re-scored Dec 22, 2026 after nflverse revised its expected points model (same frozen weights, same conclusions).
 
 n.s. = no significant difference detected, which is not the same as proven equal. Intervals come from a
 paired bootstrap that resamples whole quarterbacks 1,000 times, so a QB who appears in several seasons
@@ -106,29 +108,27 @@ Split-half compares a QB's rating in odd weeks with the same QB's rating in even
 compares consecutive seasons; the last column correlates with the team's win rate in that QB's starts.
 Honest summary: CQR beats passer rating and ANY/A, shows no significant difference from raw EPA, and tracks winning
 a little better than Total QBR. Its edge is completeness and transparency, not a leap in accuracy. The
-original 50/50 formula scored the same on these seasons (0.553 / 0.390 / 0.766), so tuning changed little.
+original 50/50 formula scored the same on these seasons before that revision (0.553 / 0.390 / 0.766), so tuning changed little.
 
 ### Live check (2026 onward)
 
-CQR v1.1 was frozen on Oct 22, 2026 (`FORMULA_VERSION` in `qbrank/formula.py`). Every weekly build re-scores
-it against EPA per play, ANY/A and passer rating on the current season (odd vs. even weeks, and the first
-half of the weeks played vs. the rest) and shows the result on the site. Weeks 1-6 of 2026 were visible
-while the formula was built; from Week 7 on, the evidence is fully independent. Early-season samples are
-small, so expect these numbers to bounce around until late in the year. The plan is to leave the formula
-alone unless this check shows a real problem.
+CQR v1.1 was frozen after Week 6 of 2026 (`FORMULA_VERSION` in `qbrank/formula.py`). Every weekly build scores
+only games played after that ([`qbrank/live.py`](qbrank/live.py)): odd vs. even weeks from Week 7 on, and how well
+Weeks 1-6 predicted the weeks since, against EPA per play, ANY/A and passer rating, with 95% intervals from
+resampling quarterbacks. The plan is to leave the formula alone unless this check shows a real problem.
 
 ### Eye test (2016-2025)
 
-* The AP MVP ranked in CQR's top three in 8 of 9 seasons (2016-2024), and first or second in 7. Tom Brady in
-  2017 was 3rd, 0.2 behind Carson Wentz and 1.1 behind Drew Brees. Lamar Jackson in 2023 was 5th, behind
-  Purdy, Prescott, Allen and Tagovailoa, who were more efficient per play.
+* The AP MVP ranked first or second in CQR in 7 of 9 seasons (2016-2024). Tom Brady in 2017 was 4th in a near
+  tie, 1.7 points behind No. 1 Drew Brees. Lamar Jackson in 2023 was 6th, behind Purdy, Prescott, Allen,
+  Tagovailoa and Goff, who were more efficient per play.
 * **Clear-cut pairs:** two qualified QBs in the same season where one is at least as good in passer rating,
   ANY/A, rushing yards per game, TDs per game, giveaways per game and sack rate. There were 852 of them;
   CQR orders 850 correctly. The exceptions: Burrow over Trubisky in 2020 (Trubisky's numbers came against
   soft defenses) and Garoppolo over Cousins in 2021 (near-identical box scores; Garoppolo averaged 8.7
   yards per attempt to Cousins' 7.6).
-* Best seasons since 2016: Lamar Jackson 2024 (97.2), Lamar Jackson 2019 (96.8), Brock Purdy 2023 (95.6),
-  Patrick Mahomes 2018 (95.3), Matt Ryan 2016 (94.5).
+* Best seasons since 2016: Lamar Jackson 2024 (96.7), Lamar Jackson 2019 (96.2), Brock Purdy 2023 (94.9),
+  Patrick Mahomes 2018 (94.5), Matt Ryan 2016 (93.8).
 
 Reproduce with `python -m qbrank.validate` and `tools/holdout.py`.
 
@@ -152,6 +152,9 @@ CQR answers "who has played best this season?" and only uses this season's plays
 * **μ**: the starting point for anyone with no history: veterans −0.08, first-round rookies −0.06, other
   rookies −0.19.
 
+Ranks go only to QBs who meet CQR's playing-time minimum this season (14 dropbacks per team game). Injured and
+part-time QBs are listed below with a rating but no rank.
+
 Tested on 2022-2025, seasons not used for fitting (`tools/talent_fit.py`), against a version that leaned on
 three past seasons. Correlation with each QB's rest-of-season CQR:
 
@@ -165,6 +168,18 @@ three past seasons. Correlation with each QB's rest-of-season CQR:
 Leaning on more history looked better on the seasons used for fitting but not on the held-out ones, so the
 simpler, current-season-first version costs essentially nothing. Wins, Pro Bowls, PFF grades and
 reputation are deliberately left out: they can't be checked against outcomes or mostly measure the team.
+
+## Margins of error
+
+Each rating shows an 80% likely range from play-to-play luck ([`qbrank/margin.py`](qbrank/margin.py)), based on how
+much that QB's own plays vary. Checked on odd vs. even weeks of 2021-2026 (192 QB-seasons), the ranges covered 80%
+of the real differences. They don't cover injuries or changes in supporting cast.
+
+## Playoffs
+
+A separate view applies the same formula and cushion to playoff games only, for every season since 2016. League
+averages and defense ratings come from that regular season. Playoff games never count toward the regular-season
+rankings.
 
 ## Running it
 

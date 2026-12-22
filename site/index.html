@@ -54,6 +54,7 @@
     <div class="modes" role="group" aria-label="Ranking">
       <button type="button" data-mode="season" aria-pressed="true">This season (CQR)</button>
       <button type="button" data-mode="talent" aria-pressed="false">Best QBs right now</button>
+      <button type="button" data-mode="playoffs" aria-pressed="false" hidden>Playoffs</button>
     </div>
     <div class="modes views" role="group" aria-label="View">
       <button type="button" data-view="list" aria-pressed="true">Rankings</button>
@@ -64,7 +65,7 @@
       <span class="key-item"><span class="key-line"></span>League average (CQR 50), drawn as the line to gain</span>
       <span class="key-item"><span class="key-swatch" style="background: var(--good)"></span>Above average</span>
       <span class="key-item"><span class="key-swatch" style="background: var(--bad)"></span>Below average</span>
-      <span class="key-item"><span class="mv up">▲3</span><span class="mv down">▼2</span>Spots moved since last week</span>
+      <span class="key-item" id="key-moves"><span class="mv up">▲3</span><span class="mv down">▼2</span>Spots moved since last week</span>
       <span class="key-item">Value columns are points per game versus an average QB</span>
     </div>
 
@@ -196,7 +197,9 @@ CQR = 100 ÷ (1 + e^(−V ÷ 0.085))</pre>
       <details><summary>Why doesn't CQR count wins?</summary><p>Wins belong to the whole roster. CQR measures the plays the quarterback is responsible for. Even so, it tracks winning more closely than passer rating, ANY/A or Total QBR do (see the track record).</p></details>
       <details><summary>What about garbage time?</summary><p>It was tested. Discounting blowout snaps made rankings less stable and didn't fix a single eye-test problem, because on a per-play basis garbage time cuts both ways: soft prevent coverage, but also desperate throws into it. Crunch time gets the small 1.25 weight instead.</p></details>
       <details><summary>Why did a QB's rating move during a bye week?</summary><p>The opponents kept playing. As the season goes on, the ratings of the defenses already faced get sharper, and the schedule adjustment moves with them.</p></details>
-      <details><summary>Who counts as qualified?</summary><p>At least 14 dropbacks per team game, the same bar the NFL uses for passer rating attempts. Part-time QBs are still rated; switch on "Include part-time QBs" to see them.</p></details>
+      <details><summary>What are the small numbers under each rating?</summary><p>The 80% likely range: how far the rating could move from play-to-play luck alone. It comes from how much each QB's own plays vary, and it was checked on 2021-2026: the ranges covered 80% of the real differences between QBs' odd and even weeks. It doesn't cover things like injuries or a new supporting cast. When two ranges overlap a lot, treat the QBs as close to tied.</p></details>
+      <details><summary>How do the playoffs work?</summary><p>Once the playoffs start, a Playoffs view appears with the same formula applied to playoff games only. They never count toward the regular-season rankings. League averages and defense ratings come from the regular season, because a handful of playoff games is too small a sample to set them. Pick any season back to 2016 to see its playoffs.</p></details>
+      <details><summary>Who counts as qualified?</summary><p>At least 14 dropbacks per team game, the same bar the NFL uses for passer rating attempts. Part-time QBs are still rated; switch on "Include part-time QBs" to see them. "Best QBs right now" uses the same bar for ranks and lists injured and part-time QBs underneath with a rating but no rank.</p></details>
       <details><summary>Where does the data come from, and when does it update?</summary><p>Play-by-play from nflverse (nflfastR), which includes the expected-points model. The site rebuilds itself automatically on Monday, Tuesday and Friday mornings during the season, so Sunday, Monday and Thursday games are in by the time you read it.</p></details>
     </div>
   </section>

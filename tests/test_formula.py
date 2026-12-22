@@ -194,3 +194,39 @@ def test_talent_blends_season_history_and_prior(tmp_path):
     # history fades away by a full season of dropbacks
     late = T.estimate(pd.DataFrame({'value_raw': [-0.1], 'denom': [600.0]}, index=['A']), 2026, roster, str(tmp_path))
     assert late.at['A', 'share_history'] == 0
+
+
+def test_margin_shrinks_with_sample_and_range_brackets_score():
+    from qbrank import margin as M
+    def one(n):
+        rows = [play(play_id=i, epa=0.8 if i % 3 == 0 else -0.2, qb_epa=0.8 if i % 3 == 0 else -0.2) for i in range(n)]
+        r, q, _ = F.rate_season(F.select_plays(frame(rows), {'A'}))
+        return r, M.cqr_se(q, r), M.raw_se(q, r)
+    (r1, _, raw1), (r2, se2, raw2) = one(60), one(240)
+    assert raw2['A'] == pytest.approx(raw1['A'] / 2, rel=0.02)
+    lo, hi = M.score_range(r2.per_dropback['A'], se2['A'])
+    assert lo < r2.cqr['A'] < hi
+
+
+def test_best_qb_ranks_need_this_seasons_playing_time():
+    from qbrank.build import _talent_ranks
+    tal = pd.DataFrame({'cqr': [90.0, 80.0, 70.0], 'evidence': [700, 600, 500]}, index=['hurt', 'B', 'C'])
+    r = pd.DataFrame({'qualified': [True, False, True]}, index=['C', 'hurt', 'B'])
+    assert _talent_ranks(tal, r) == {'B': 1, 'C': 2}
+
+
+def test_live_check_scores_only_games_after_the_freeze():
+    from qbrank.live import live_check
+    rng = np.random.default_rng(0)
+    rows = []
+    for w in range(1, 11):
+        for k in range(12):
+            for i in range(35):
+                e = float(rng.normal(k / 60, 1))
+                rows.append(play(play_id=len(rows), week=w, id=f'Q{k}', posteam=f'T{k}', defteam=f'T{(k + w) % 12}',
+                                 game_id=f'{w}-{k}', epa=e, qb_epa=e, passing_yards=max(0.0, 5 + 5 * e)))
+    x = F.select_plays(frame(rows), {f'Q{k}' for k in range(12)})
+    lc = live_check(x, 2026)
+    assert lc['scored_from_week'] == 7 and lc['early_through_week'] == 6 and lc['independent']
+    assert live_check(x[x.week <= 9], 2026) is None      # needs four weeks after the freeze
+    assert not live_check(x, 2025)['independent']

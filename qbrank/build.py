@@ -20,6 +20,7 @@ from .data import load_pbp, load_roster
 from .stats import box
 from . import talent as T
 from .live import live_check
+from .margin import cqr_se, raw_se, score_range
 
 FIRST_SEASON = 2016
 MIN_DROPBACK_SHARE = 0.5
@@ -55,9 +56,9 @@ def _team_games(reg: pd.DataFrame) -> pd.Series:
     return pd.concat([g.home_team, g.away_team]).value_counts()
 
 
-def _talent_ranks(tal: pd.DataFrame) -> dict:
-    """Best-QB rank by QB id for everyone with enough evidence."""
-    ok = tal[tal.evidence >= T.MIN_EVIDENCE].sort_values('cqr', ascending=False)
+def _talent_ranks(tal: pd.DataFrame, r: pd.DataFrame) -> dict:
+    """Best-QB rank by QB id, for QBs who meet this season's playing-time minimum."""
+    ok = tal[r.qualified.reindex(tal.index)].sort_values('cqr', ascending=False)
     return {qb: i for i, qb in enumerate(ok.index, 1)}
 
 
@@ -129,6 +130,87 @@ def _game_rows(qb, q, games_meta, gscore, gbox):
     return rows
 
 
+def _entries(r, q, games, history, names, short_names) -> list[dict]:
+    """One JSON row per QB: rating, margin, components, box score, weekly history and game log."""
+    gscore = F.rate(q, prior=F.GAME_PRIOR_DROPBACKS, by=('qb', 'game_id'))
+    gbox = box(q, by=('qb', 'game_id'))
+    sbox = box(q)
+    meta = games.drop_duplicates('game_id').set_index('game_id')[['week', 'home_team', 'away_team', 'home_score', 'away_score']]
+
+    qbs = []
+    for qb, row in r.sort_values('cqr', ascending=False).iterrows():
+        # QB rankings are for quarterbacks by usage: skip gadget players who mostly run (e.g. Taysom Hill)
+        if row.plays < 10 or row.dropbacks < MIN_DROPBACK_SHARE * row.plays:
+            continue
+        n_games = int(row.games)
+        lo, hi = score_range(row.per_dropback, row.se)
+        qbs.append({
+            'id': qb,
+            'name': names.get(qb) or short_names.get(qb, qb),
+            'team': row.team,
+            'teams': list(dict.fromkeys(q.loc[q.qb == qb].sort_values('week').posteam)),
+            'rank': None if pd.isna(row['rank']) else int(row['rank']),
+            'qualified': bool(row.qualified),
+            'cqr': _score(row.cqr),
+            'range': [_score(lo), _score(hi)],
+            'per_dropback': _round(row.per_dropback, 4),
+            'se': _round(row.se, 4),
+            'games': n_games,
+            'dropbacks': int(row.dropbacks),
+            'plays': int(row.plays),
+            'pts_per_game': _round(row.total / n_games, 2),
+            'components': {k: _round(row[k] / n_games, 2) for k in ('passing', 'rushing', 'sacks', 'schedule')},
+            'box': _box_dict(sbox.loc[qb]),
+            'history': history.get(qb, []),
+            'games_log': _game_rows(qb, q, meta, gscore, gbox),
+        })
+    return qbs
+
+
+ROUNDS = ['Wild Card', 'Divisional', 'Conference', 'Super Bowl']
+
+
+def build_playoffs(pbp, reg_plays, reg_valued, ids, names) -> dict | None:
+    """Playoff-only CQR: same formula and cushion, measured against that regular season.
+
+    A few playoff games are too small a sample to set league averages or rate defenses, so the
+    average play and each defense's rating come from the regular season."""
+    post = pbp[(pbp.season_type == 'POST') & pbp.week.notna()].copy()
+    if post.empty:
+        return None
+    x = F.select_plays(post, ids)
+    q = F.play_values(x, F.baselines(reg_plays))
+    by_def = reg_valued.groupby('defteam')[['w_value', 'w_dropback']].sum()
+    met = reg_valued.groupby(['defteam', 'posteam'])[['w_value', 'w_dropback']].sum()
+    pairs = q[['defteam', 'posteam']].drop_duplicates()
+    own = met.reindex(pd.MultiIndex.from_frame(pairs)).fillna(0.0).values
+    tot = by_def.reindex(pairs.defteam).values
+    pairs = pairs.assign(def_adj=(tot[:, 0] - own[:, 0]) / (tot[:, 1] - own[:, 1] + F.DEFENSE_PRIOR_DROPBACKS))
+    q = F.apply_defense(q, pairs)
+    q['name'] = q['name'].astype(str)
+
+    def rated(plays):
+        r = F.rate(plays)
+        r['team'] = plays.sort_values('week').groupby('qb').posteam.last()
+        r['qualified'] = r.dropbacks >= F.QUALIFY_DROPBACKS_PER_TEAM_GAME * r.games
+        r['rank'] = _rank(r)
+        r['se'] = cqr_se(plays, r)
+        return r
+
+    weeks = sorted(int(w) for w in post.week.unique())
+    history = {}
+    for w in weeks:
+        for qb, row in rated(q[q.week <= w]).iterrows():
+            history.setdefault(qb, []).append({'week': w, 'cqr': _score(row.cqr),
+                                               'rank': None if pd.isna(row['rank']) else int(row['rank'])})
+    short_names = q.groupby('qb')['name'].agg(lambda s: s.mode().iloc[0])
+    first = int(reg_plays.week.max()) + 1
+    qbs = _entries(rated(q), q, post, history, names, short_names)
+    return {'weeks': weeks, 'round_names': {str(w): ROUNDS[min(w - first, 3)] for w in weeks},
+            'through_round': ROUNDS[min(weeks[-1] - first, 3)], 'last_game_date': str(post.game_date.max()),
+            'games_played': int(post.game_id.nunique()), 'qbs': qbs}
+
+
 def build_season(season: int, cache_dir: str = '.cache', out_dir: str = SITE_DATA) -> dict:
     pbp = load_pbp(season, cache_dir)
     reg = pbp[(pbp.season_type == 'REG') & pbp.week.notna()].copy()
@@ -156,55 +238,32 @@ def build_season(season: int, cache_dir: str = '.cache', out_dir: str = SITE_DAT
         if len(weeks) > 1 and w == weeks[-2]:
             prev_rank = rw['rank'].dropna().astype(int).to_dict()
             prev_cur = pd.DataFrame({'value_raw': (rw.total / rw.denom).where(rw.denom > 0), 'denom': rw.denom})
-            prev_talent_rank = _talent_ranks(T.estimate(prev_cur, season, roster, out_dir))
+            prev_talent_rank = _talent_ranks(T.estimate(prev_cur, season, roster, out_dir), rw)
 
-    cur = pd.DataFrame({'value_raw': (r.total / r.denom).where(r.denom > 0), 'denom': r.denom})
+    cur = pd.DataFrame({'value_raw': (r.total / r.denom).where(r.denom > 0), 'denom': r.denom,
+                        'se_raw': raw_se(q, r)})
     tal = T.estimate(cur, season, roster, out_dir)
+    talent_rank = _talent_ranks(tal, r)
+    r['se'] = cqr_se(q, r)
 
-    gscore = F.rate(q, prior=F.GAME_PRIOR_DROPBACKS, by=('qb', 'game_id'))
-    gbox = box(q, by=('qb', 'game_id'))
-    sbox = box(q)
-    meta = reg.drop_duplicates('game_id').set_index('game_id')[['week', 'home_team', 'away_team', 'home_score', 'away_score']]
-
-    qbs = []
-    for qb, row in r.sort_values('cqr', ascending=False).iterrows():
-        # QB rankings are for quarterbacks by usage: skip gadget players who mostly run (e.g. Taysom Hill)
-        if row.plays < 10 or row.dropbacks < MIN_DROPBACK_SHARE * row.plays:
-            continue
-        games = int(row.games)
-        teams = list(dict.fromkeys(q.loc[q.qb == qb].sort_values('week').posteam))
-        qbs.append({
-            'id': qb,
-            'name': names.get(qb) or short_names.get(qb, qb),
-            'team': row.team,
-            'teams': teams,
-            'rank': None if pd.isna(row['rank']) else int(row['rank']),
-            'prev_rank': prev_rank.get(qb),
-            'qualified': bool(row.qualified),
-            'cqr': _score(row.cqr),
-            'per_dropback': _round(row.per_dropback, 3),
-            'value_raw': _round(row.total / row.denom, 4) if row.denom > 0 else None,
-            'denom': _round(row.denom, 1),
-            'talent': {'cqr': _score(tal.at[qb, 'cqr']), 'rank': None, 'prev_rank': prev_talent_rank.get(qb),
+    qbs = _entries(r, q, reg, history, names, short_names)
+    for e in qbs:
+        qb = e['id']
+        lo, hi = score_range(tal.at[qb, 'value'], tal.at[qb, 'se'])
+        e['prev_rank'] = prev_rank.get(qb)
+        e['value_raw'] = _round(cur.at[qb, 'value_raw'], 4)
+        e['se_raw'] = _round(cur.at[qb, 'se_raw'], 4)
+        e['denom'] = _round(r.at[qb, 'denom'], 1)
+        e['talent'] = {'cqr': _score(tal.at[qb, 'cqr']), 'range': [_score(lo), _score(hi)],
+                       'value': _round(tal.at[qb, 'value'], 4), 'se': _round(tal.at[qb, 'se'], 4),
+                       'rank': talent_rank.get(qb), 'prev_rank': prev_talent_rank.get(qb),
+                       'listed': bool(tal.at[qb, 'evidence'] >= T.MIN_EVIDENCE),
                        'evidence': _round(tal.at[qb, 'evidence'], 0),
                        'share_season': _round(tal.at[qb, 'share_season'], 3),
-                       'share_history': _round(tal.at[qb, 'share_history'], 3)},
-            'games': games,
-            'dropbacks': int(row.dropbacks),
-            'plays': int(row.plays),
-            'pts_per_game': _round(row.total / games, 2),
-            'components': {k: _round(row[k] / games, 2) for k in ('passing', 'rushing', 'sacks', 'schedule')},
-            'box': _box_dict(sbox.loc[qb]),
-            'history': history.get(qb, []),
-            'games_log': _game_rows(qb, q, meta, gscore, gbox),
-        })
-
-    ranked = sorted((e for e in qbs if e['talent']['evidence'] >= T.MIN_EVIDENCE), key=lambda e: -e['talent']['cqr'])
-    for i, entry in enumerate(ranked, 1):
-        entry['talent']['rank'] = i
+                       'share_history': _round(tal.at[qb, 'share_history'], 3)}
 
     base = F.baselines(x)
-    audit = sanity_check(r, sbox)
+    audit = sanity_check(r, box(q))
     payload = {
         'season': season,
         'season_type': 'REG',
@@ -217,7 +276,8 @@ def build_season(season: int, cache_dir: str = '.cache', out_dir: str = SITE_DAT
         'baselines': {k: {'points': round(v[0], 3), 'adj_yards': round(v[1], 2)} for k, v in base.items()},
         'sanity_check': audit,
         'formula_version': F.FORMULA_VERSION,
-        'live_check': live_check(x, weeks),
+        'live_check': live_check(x, season),
+        'playoffs': build_playoffs(pbp, x, q, ids, names),
         'qbs': qbs,
     }
     _write_if_changed(os.path.join(out_dir, f'{season}.json'), payload)

@@ -26,6 +26,8 @@
     sort: { key: 'cqr', dir: -1 }, query: '', showAll: false, open: new Set(), mode: 'season', view: 'list',
   };
 
+  const RANGE_NOTE = 'The small numbers under each rating are its 80% likely range from play-to-play luck; QBs whose ranges overlap a lot are close to tied. Open a QB to see who they are too close to call against.';
+
   // ---------- helpers ----------
   function el(tag, attrs, ...kids) {
     const n = document.createElement(tag);
@@ -79,6 +81,34 @@
   const score = (q) => (talentMode() ? q.talent.cqr : q.cqr);
   const rankOf = (q) => (talentMode() ? q.talent.rank : q.rank);
   const isRanked = (q) => (talentMode() ? q.talent.rank != null : q.qualified);
+  const playoffMode = () => state.mode === 'playoffs';
+  const weekName = (w) => (state.data.round_names ? state.data.round_names[w] : `Week ${w}`);
+  const weekTick = (w) => (state.data.round_names ? { 'Wild Card': 'WC', Divisional: 'DIV', Conference: 'CONF', 'Super Bowl': 'SB' }[state.data.round_names[w]] : `W${w}`);
+
+  // ---------- margins of error (80% range from play-to-play luck) ----------
+  const estimate = (q) => (talentMode() ? { v: q.talent.value, se: q.talent.se } : { v: q.per_dropback, se: q.se });
+  const rangeOf = (q) => (talentMode() ? q.talent.range : q.range);
+  const rangeText = (q) => { const g = rangeOf(q); return g && g[0] != null ? `${Math.round(g[0])}–${Math.round(g[1])}` : ''; };
+  // Ranked QBs whose gap to this one is inside the 80% margin on the difference.
+  function tooClose(q) {
+    const a = estimate(q);
+    return state.data.qbs.filter((x) => {
+      if (x.id === q.id || !isRanked(x)) return false;
+      const b = estimate(x);
+      return Math.abs(a.v - b.v) < 1.2816 * Math.hypot(a.se, b.se);
+    });
+  }
+  function marginLine(q) {
+    const text = rangeText(q);
+    if (!text) return null;
+    const close = tooClose(q), ranks = close.map(rankOf).sort((x, y) => x - y);
+    const label = talentMode() ? 'Best-QB rating' : 'CQR';
+    return el('p', { class: 'summary' }, el('strong', { text: `Likely range ${text}. ` }),
+      `Play-to-play luck alone could move this ${label} that much. `,
+      !isRanked(q) ? '' : close.length
+        ? `Too close to call against ${close.length} other ranked QB${close.length === 1 ? '' : 's'}${close.length > 1 ? `, between ${ordinal(ranks[0])} and ${ordinal(ranks[ranks.length - 1])}` : ` (${ordinal(ranks[0])})`}.`
+        : 'Clearly separated from every other ranked QB.');
+  }
 
   // ---------- columns ----------
   const box = (k) => (q) => q.box[k];
@@ -86,7 +116,8 @@
     { key: 'rank', label: 'Rk', cls: 'rk', get: (q) => rankOf(q) ?? 999, cell: (q) => (rankOf(q) ?? '–'), title: 'Rank' },
     { key: 'move', label: '±', cls: 'mv', sortable: false, cell: moveCell, title: 'Change since last week' },
     { key: 'name', label: 'Quarterback', cls: 'qb', get: (q) => q.name, cell: qbCell },
-    { key: 'cqr', label: () => (talentMode() ? 'Rating' : 'CQR'), cls: 'score', get: score, cell: (q) => fmt1(score(q)) },
+    { key: 'cqr', label: () => (talentMode() ? 'Rating' : 'CQR'), cls: 'score', get: score, title: 'Rating, with the 80% likely range underneath',
+      cell: (q) => [fmt1(score(q)), el('span', { class: 'range', text: rangeText(q) })] },
     { key: 'bar', label: 'vs. average', cls: 'bar-cell left', sortable: false, cell: barCell },
     { key: 'trend', label: () => (talentMode() ? 'Based on' : 'Trend'), cls: 'spark', sortable: false, cell: sparkCell, title: 'Season-to-date CQR week by week, or what the best-QB rating is based on' },
     { key: 'ppg', label: 'Total', cls: 'num col-comp sep', get: (q) => q.pts_per_game, cell: (q) => signed(q.pts_per_game), title: 'Points per game added vs. an average QB' },
@@ -107,6 +138,7 @@
 
   // Change from last week: green ▲ = moved up N spots, red ▼ = moved down N spots.
   function movement(q) {
+    if (playoffMode()) return null;
     const now = rankOf(q), before = talentMode() ? q.talent.prev_rank : q.prev_rank;
     if (now == null) return null;
     if (before == null) return { cls: 'new', text: 'NEW', title: 'Not ranked last week' };
@@ -244,9 +276,14 @@
       if (open) rows.push(detailRow(x));
     };
     qual.forEach(add);
-    if (state.showAll && part.length) {
+    if (talentMode()) {
+      const listed = part.filter((x) => x.talent.listed), rest = part.filter((x) => !x.talent.listed);
+      const section = (text, list) => { if (list.length) { rows.push(el('tr', { class: 'section-row' }, el('td', { colspan: COLS.length, text }))); list.forEach(add); } };
+      section('Injured and part-time QBs: rated but not ranked, too few dropbacks this season', listed);
+      if (state.showAll) section('Not enough evidence for a useful rating', rest);
+    } else if (state.showAll && part.length) {
       rows.push(el('tr', { class: 'section-row' }, el('td', { colspan: COLS.length,
-        text: talentMode() ? 'Not enough evidence yet (this season plus the last three)' : `Part-time QBs: fewer than ${state.data.qualify_dropbacks_per_team_game} dropbacks per team game` })));
+        text: `Part-time QBs: fewer than ${state.data.qualify_dropbacks_per_team_game} dropbacks per ${playoffMode() ? 'game played' : 'team game'}` })));
       part.forEach(add);
     }
     if (!rows.length) rows.push(el('tr', {}, el('td', { class: 'empty', colspan: COLS.length, text: 'No quarterbacks match that search.' })));
@@ -294,7 +331,8 @@
       el('div', { class: 'big', text: fmt1(q.cqr) }),
       el('div', { class: 'big-sub', text: `${tierOf(q.cqr)} · ${q.per_dropback >= 0 ? '+' : '−'}${Math.abs(q.per_dropback).toFixed(3)} points per dropback` }),
       el('p', { class: 'summary', text: parts.join(' ') }),
-      el('p', { class: 'summary talent-line' }, el('strong', { text: `Best-QB rating ${fmt1(q.talent.cqr)}` }),
+      marginLine(q),
+      !q.talent ? null : el('p', { class: 'summary talent-line' }, el('strong', { text: `Best-QB rating ${fmt1(q.talent.cqr)}` }),
         q.talent.rank ? ` (${ordinal(q.talent.rank)})` : '',
         `: ${Math.round(q.talent.share_season * 100)}% this season, ${Math.round(q.talent.share_history * 100)}% past seasons, ` +
         `${100 - Math.round(q.talent.share_season * 100) - Math.round(q.talent.share_history * 100)}% starting point.`),
@@ -329,9 +367,9 @@
   function weeklyPanel(q) {
     const wrap = el('div', { class: 'chart', tabindex: 0, role: 'img',
       'aria-label': `${q.name}: season-to-date CQR by week and single-game scores. Use the arrow keys to read each week.` });
-    const panel = el('div', { class: 'panel' }, el('h3', { text: 'Week by week' }),
+    const panel = el('div', { class: 'panel' }, el('h3', { text: playoffMode() ? 'Round by round' : 'Week by week' }),
       el('div', { class: 'legend' },
-        el('span', {}, el('i', { class: 'lk-line' }), 'Season-to-date CQR'),
+        el('span', {}, el('i', { class: 'lk-line' }), playoffMode() ? 'Playoff CQR so far' : 'Season-to-date CQR'),
         el('span', {}, el('i', { class: 'lk-dot' }), 'Single-game score'),
         el('span', {}, el('i', { class: 'lk-avg' }), 'League average')), wrap);
     const tip = el('div', { class: 'tip', hidden: true });
@@ -373,7 +411,7 @@
     const every = Math.max(1, Math.ceil(weeks.length / Math.max(2, Math.floor((W - m.l - m.r) / 34))));
     weeks.forEach((w, i) => {
       if (i % every && i !== weeks.length - 1) return;
-      s.append(svg('text', { x: x(w), y: H - 8, 'text-anchor': 'middle', 'font-size': 11, fill: 'var(--muted)' }, `W${w}`));
+      s.append(svg('text', { x: x(w), y: H - 8, 'text-anchor': 'middle', 'font-size': 11, fill: 'var(--muted)' }, weekTick(w)));
     });
     for (const g of q.games_log.filter((k) => k.cqr != null && k.dropbacks >= 5)) {
       s.append(svg('circle', { cx: x(g.week), cy: y(g.cqr), r: 4.5, fill: 'var(--dot)', stroke: 'var(--surface)', 'stroke-width': 2 }));
@@ -396,11 +434,11 @@
       const g = q.games_log.find((k) => k.week === w);
       const h = q.history.find((k) => k.week === w);
       cross.setAttribute('x1', x(w)); cross.setAttribute('x2', x(w)); cross.setAttribute('visibility', 'visible');
-      const lines = [el('div', {}, el('strong', { text: `Week ${w}` }), g ? ` · ${g.home ? 'vs' : '@'} ${g.opp}, ${g.result}` : ' · did not play')];
+      const lines = [el('div', {}, el('strong', { text: weekName(w) }), g ? ` · ${g.home ? 'vs' : '@'} ${g.opp}, ${g.result}` : ' · did not play')];
       if (g && g.cqr != null) lines.push(el('div', {}, el('span', { class: 'tk', style: 'background:var(--dot)' }),
         `Game ${fmt1(g.cqr)} · ${g.cmp}/${g.att}, ${g.pass_yds} yds, ${g.pass_td} TD, ${g.ints} INT`));
       if (h && h.cqr != null) lines.push(el('div', {}, el('span', { class: 'tk', style: 'background:var(--bg)' }),
-        `Season ${fmt1(h.cqr)}${h.rank ? ` · ${ordinal(h.rank)}` : ''}`));
+        `${playoffMode() ? 'Playoffs' : 'Season'} ${fmt1(h.cqr)}${h.rank ? ` · ${ordinal(h.rank)}` : ''}`));
       tip.replaceChildren(...lines);
       tip.hidden = false;
       tip.style.left = Math.max(110, Math.min(W - 110, x(w))) + 'px';
@@ -423,7 +461,7 @@
   function logPanel(q) {
     const head = ['Wk', 'Opp', 'Result', 'Game', 'Cmp-Att', 'Yds', 'TD', 'Int', 'Sk', 'Rush', 'Rate'];
     const rows = q.games_log.map((g) => el('tr', {},
-      el('td', { class: 'left', text: g.week }),
+      el('td', { class: 'left', text: playoffMode() ? weekTick(g.week) : g.week }),
       el('td', { class: 'left' }, `${g.home ? 'vs' : '@'} `, teamChip(g.opp)),
       el('td', { class: 'left', text: g.result }),
       el('td', {}, el('span', { class: 'chip-score ' + (g.cqr >= 50 ? 'good' : 'bad'), text: fmt1(g.cqr) })),
@@ -438,8 +476,38 @@
   }
 
   // ---------- page ----------
+  function syncModes() {
+    const has = !!(state.full && state.full.playoffs);
+    if (state.mode === 'playoffs' && !has) state.mode = 'season';
+    document.querySelectorAll('.modes button[data-mode]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(btn.dataset.mode === state.mode));
+      if (btn.dataset.mode === 'playoffs') btn.hidden = !has;
+    });
+    document.getElementById('key-moves').hidden = state.mode === 'playoffs';
+  }
+
+  function renderPlayoffs(d) {
+    const qual = d.qbs.filter((x) => x.qualified).sort((a, b) => a.rank - b.rank);
+    const over = d.through_round === 'Super Bowl';
+    document.getElementById('season-label').textContent = `${d.season} playoffs · ${over ? 'final' : `through the ${d.through_round} round`}`;
+    document.getElementById('lede').textContent = qual[0] ? `${qual[0].name} ${over ? 'had' : 'has'} the best playoff CQR` : 'Playoff rankings';
+    document.getElementById('lede-sub').textContent = (qual[2] ? `${qual[1].name} and ${qual[2].name} ${over ? 'were' : 'are'} next. ` : '') +
+      'Playoff games only. With one to four games each, the likely ranges are wide, so treat close ranks as ties.';
+    document.getElementById('board-note').textContent =
+      `Same CQR formula and 100-dropback cushion, so a QB with more games can move further from 50. League averages and defense ratings come from the ${d.season} regular season. ` +
+      `Ranked: at least ${d.qualify_dropbacks_per_team_game} dropbacks per game played. Playoff games never count toward the regular-season rankings.`;
+    state.compMax = Math.max(4, ...qual.flatMap((x) => Object.values(x.components).map(Math.abs)));
+    document.getElementById('updated').textContent =
+      `Playoff data through ${dateText(d.last_game_date)} (${d.games_played} games). Rebuilt ${dateText(d.generated_at)}.`;
+    renderHead();
+    renderView();
+  }
+
   function renderSeason() {
+    syncModes();
+    state.data = playoffMode() ? { ...state.full, ...state.full.playoffs } : state.full;
     const d = state.data;
+    if (playoffMode()) { renderPlayoffs(d); return; }
     const qual = d.qbs.filter((x) => x.qualified).sort((a, b) => a.rank - b.rank);
     const isCurrent = d.season === state.index.current;
     const done = !isCurrent || d.through_week >= 18;
@@ -455,7 +523,8 @@
         "Best-QB rating = (this season's value × dropbacks + h × last season's value × dropbacks + 50 dropbacks at a starting point) ÷ total weight, on the same 0-100 curve as CQR. " +
         "h starts at 0.2 and fades to zero by 600 dropbacks this season, so about five games in this season is roughly 60% of the rating. QBs in their 2nd-4th seasons get +0.06 on last season's value, because young QBs tend to improve. " +
         'Tested on 2022-2025 (not used for fitting), it predicts the rest of a season about as well as a version weighted toward three past seasons, and better from midseason on. ' +
-        "Ranked: QBs with at least 150 dropbacks this season and last. S-numbers show this season's CQR rank.";
+`Ranked: QBs with at least ${d.qualify_dropbacks_per_team_game} dropbacks per team game this season, the same minimum as CQR. Injured and part-time QBs are listed below the rankings with a rating but no rank. ` +
+        RANGE_NOTE;
       state.compMax = Math.max(4, ...qual.flatMap((x) => Object.values(x.components).map(Math.abs)));
       document.getElementById('updated').textContent =
         `Data through ${dateText(d.last_game_date)} (${d.games_played} games). Rebuilt ${dateText(d.generated_at)}.`;
@@ -478,7 +547,7 @@
     let note = `Qualified: at least ${d.qualify_dropbacks_per_team_game} dropbacks per team game (${qual.length} QBs). ` +
       `Sanity check: ${sc.pairs} pairs of qualified QBs where one is at least as good in passer rating, ANY/A, rushing yards, touchdowns, giveaways and sack rate; CQR ranks ${ok} of them in that order.`;
     if (sc.out_of_order.length) note += ' Exceptions: ' + sc.out_of_order.map((o) => `${byId[o.ranked_higher]} over ${byId[o.better_box]} by ${o.gap}`).join('; ') + '.';
-    document.getElementById('board-note').textContent = note;
+    document.getElementById('board-note').textContent = note + ' ' + RANGE_NOTE;
     document.getElementById('updated').textContent =
       `Data through ${dateText(d.last_game_date)} (${d.games_played} games). Rebuilt ${dateText(d.generated_at)}.`;
     renderHead();
@@ -502,7 +571,7 @@
       return `${s.mvp} in ${s.season} ranked ${ordinal(s.mvp_rank)}, behind ${list}, who were more efficient per play that year`;
     });
     document.getElementById('mvp-note').textContent =
-      `The AP MVP finished first or second in CQR in ${top2} of ${ranked.length} seasons.` + (others.length ? ` The exception: ${others.join('; ')}.` : '');
+      `The AP MVP finished first or second in CQR in ${top2} of ${ranked.length} seasons.` + (others.length ? ` ${others.length > 1 ? 'The exceptions' : 'The exception'}: ${others.join('; ')}.` : '');
     const sc = v.sanity_check;
     const ok = sc.pairs - sc.out_of_order.length;
     const misses = sc.out_of_order.map((o) => {
@@ -532,33 +601,33 @@
       el('tbody', {}, h.metrics.map((m) => el('tr', { class: m.key === 'cqr' ? 'us' : null },
         el('td', { class: 'left', text: m.label }), ...keys.map((k, i) => cell(m, k, i))))));
     document.getElementById('bench-verdict').textContent =
-      'The honest summary: CQR beats passer rating and ANY/A within a season and on winning. Against raw EPA per play no significant difference was detected in any column, and against Total QBR only the link to winning is (narrowly) significant. No year-to-year gap is significant. CQR\'s edge is completeness and transparency, not a leap in accuracy. ' + (h.bootstrap || '');
+      'The honest summary: CQR beats passer rating and ANY/A within a season and on winning. Against raw EPA per play no significant difference was detected in any column, and against Total QBR only the link to winning is (narrowly) significant. No year-to-year gap is significant. CQR\'s edge is completeness and transparency, not a leap in accuracy. ' + (h.bootstrap || '') + (h.data_note ? ' ' + h.data_note : '');
   }
 
   function renderLive(d) {
     const box = document.getElementById('live-table'), note = document.getElementById('live-note');
     const lc = d.live_check;
-    if (!lc) { box.replaceChildren(); note.textContent = 'The live check starts once four weeks have been played.'; return; }
-    const current = d.season === state.index.current;
-    note.textContent = current
-      ? `CQR v${lc.version} was frozen on Oct 22, 2026. Each weekly rebuild re-scores it on ${d.season} so far: odd weeks vs. even weeks, and the first ${lc.early_through_week} weeks vs. the rest (${lc.qbs_split} and ${lc.qbs_early_late} QBs). Weeks 1-6 of 2026 were visible while the formula was built, so the check becomes fully independent as later weeks pile up. Early-season samples are small and noisy.`
-      : `The same check on ${d.season}. That season was used while designing CQR, so it is not an independent test.`;
-    const fmt = (v) => (v == null ? '–' : v.toFixed(3));
+    if (!lc) { box.replaceChildren(); note.textContent = 'The live check starts once four weeks of games are available.'; return; }
+    note.textContent = !lc.independent
+      ? `The same check on ${d.season}. That season was used while designing CQR, so it is not an independent test.`
+      : `CQR v${lc.version} was frozen after Week 6 of 2026, and only games it had never seen are scored here. "Odd vs. even" compares each QB's odd and even weeks from Week ${lc.scored_from_week} through Week ${lc.through_week} (${lc.qbs_split} QBs). "Predicts later weeks" asks how well Weeks 1-${lc.early_through_week} predicted Weeks ${lc.early_through_week + 1}-${lc.through_week} (${lc.qbs_early_late} QBs). ▲ means CQR is ahead with 95% confidence, ▼ behind, = no significant difference. One season has few QBs, so only large gaps can show up as significant.`;
+    const cell = (v, ci) => el('td', {}, v == null ? '–' : v.toFixed(3), !ci ? null
+      : el('span', { title: `CQR minus this rating: ${ci[0].toFixed(3)} to ${ci[1].toFixed(3)} (95% interval)`, style: 'color:var(--muted);margin-left:4px', text: ci[0] > 0 ? '▲' : ci[1] < 0 ? '▼' : '=' }));
     box.replaceChildren(
-      el('thead', {}, el('tr', {}, el('th', { class: 'left', text: 'Rating' }), el('th', { text: 'Odd vs. even weeks' }), el('th', { text: 'Early vs. late' }))),
+      el('thead', {}, el('tr', {}, el('th', { class: 'left', text: 'Rating' }), el('th', { text: 'Odd vs. even weeks' }), el('th', { text: 'Predicts later weeks' }))),
       el('tbody', {}, lc.metrics.map((m) => el('tr', { class: m.key === 'cqr' ? 'us' : null },
-        el('td', { class: 'left', text: m.label }), el('td', { text: fmt(m.split_half) }), el('td', { text: fmt(m.early_vs_late) })))));
+        el('td', { class: 'left', text: m.label }), cell(m.split_half, m.split_ci), cell(m.early_vs_late, m.early_ci)))));
   }
 
   async function loadSeason(season) {
     const body = document.getElementById('board-body');
     body.style.opacity = '0.5';
     try {
-      state.data = await getJSON(String(season));
+      state.full = await getJSON(String(season));
       state.season = season;
       state.open.clear();
       renderSeason();
-      renderLive(state.data);
+      renderLive(state.full);
     } catch (err) {
       body.replaceChildren(el('tr', {}, el('td', { class: 'empty', colspan: COLS.length, text: err.message })));
     } finally {
@@ -569,18 +638,16 @@
   async function init() {
     window.addEventListener('resize', syncDetailWidth);
     state.showAll = recall('showAll', false);
-    state.mode = recall('mode', 'season') === 'talent' ? 'talent' : 'season';
+    state.mode = ['talent', 'playoffs'].includes(recall('mode', 'season')) ? recall('mode', 'season') : 'season';
     const modeButtons = document.querySelectorAll('.modes button[data-mode]');
-    const syncModes = () => modeButtons.forEach((btn) => btn.setAttribute('aria-pressed', String(btn.dataset.mode === state.mode)));
-    syncModes();
     state.view = recall('view', 'list') === 'tiers' ? 'tiers' : 'list';
     syncViews();
     document.querySelectorAll('.views button').forEach((btn) => btn.addEventListener('click', () => {
       state.view = btn.dataset.view; store('view', state.view); syncViews(); if (state.data) renderView();
     }));
     modeButtons.forEach((btn) => btn.addEventListener('click', () => {
-      state.mode = btn.dataset.mode; store('mode', state.mode); syncModes(); state.open.clear();
-      if (state.data) renderSeason();
+      state.mode = btn.dataset.mode; store('mode', state.mode); state.open.clear();
+      if (state.full) renderSeason();
     }));
     const toggleAll = document.getElementById('show-all');
     toggleAll.checked = state.showAll;

@@ -7,9 +7,9 @@
   {
    "key": "cqr",
    "label": "CQR",
-   "split_half": 0.493,
+   "split_half": 0.49,
    "year_to_year": 0.377,
-   "win_pct": 0.712
+   "win_pct": 0.71
   },
   {
    "key": "rating",
@@ -28,16 +28,16 @@
   {
    "key": "epa",
    "label": "EPA per play",
-   "split_half": 0.466,
-   "year_to_year": 0.351,
-   "win_pct": 0.721
+   "split_half": 0.462,
+   "year_to_year": 0.353,
+   "win_pct": 0.723
   },
   {
    "key": "qbr",
    "label": "ESPN Total QBR",
-   "split_half": 0.505,
-   "year_to_year": 0.287,
-   "win_pct": 0.664
+   "split_half": 0.503,
+   "year_to_year": 0.3,
+   "win_pct": 0.662
   }
  ],
  "sanity_check": {
@@ -47,13 +47,13 @@
     "season": 2020,
     "better_box": "Mitchell Trubisky",
     "ranked_higher": "Joe Burrow",
-    "gap": 5.5
+    "gap": 4.9
    },
    {
     "season": 2021,
     "better_box": "Kirk Cousins",
     "ranked_higher": "Jimmy Garoppolo",
-    "gap": 6.9
+    "gap": 6.0
    }
   ]
  },
@@ -64,27 +64,27 @@
     {
      "name": "Matt Ryan",
      "team": "ATL",
-     "cqr": 94.5
+     "cqr": 93.8
     },
     {
      "name": "Tom Brady",
      "team": "NE",
-     "cqr": 92.8
+     "cqr": 92.1
     },
     {
      "name": "Dak Prescott",
      "team": "DAL",
-     "cqr": 88.7
+     "cqr": 87.1
     },
     {
      "name": "Aaron Rodgers",
      "team": "GB",
-     "cqr": 83.8
+     "cqr": 82.8
     },
     {
      "name": "Kirk Cousins",
      "team": "WAS",
-     "cqr": 81.9
+     "cqr": 80.5
     }
    ],
    "mvp": "Matt Ryan",
@@ -96,31 +96,31 @@
     {
      "name": "Drew Brees",
      "team": "NO",
-     "cqr": 87.2
-    },
-    {
-     "name": "Carson Wentz",
-     "team": "PHI",
-     "cqr": 86.3
-    },
-    {
-     "name": "Tom Brady",
-     "team": "NE",
-     "cqr": 86.1
+     "cqr": 86.5
     },
     {
      "name": "Deshaun Watson",
      "team": "HOU",
-     "cqr": 86.1
+     "cqr": 85.3
+    },
+    {
+     "name": "Carson Wentz",
+     "team": "PHI",
+     "cqr": 85.0
+    },
+    {
+     "name": "Tom Brady",
+     "team": "NE",
+     "cqr": 84.8
     },
     {
      "name": "Jared Goff",
      "team": "LA",
-     "cqr": 85.8
+     "cqr": 84.6
     }
    ],
    "mvp": "Tom Brady",
-   "mvp_rank": 3
+   "mvp_rank": 4
   },
   {
    "season": 2018,
@@ -128,27 +128,27 @@
     {
      "name": "Patrick Mahomes",
      "team": "KC",
-     "cqr": 95.3
+     "cqr": 94.5
     },
     {
      "name": "Drew Brees",
      "team": "NO",
-     "cqr": 92.3
+     "cqr": 91.3
     },
     {
      "name": "Philip Rivers",
      "team": "LAC",
-     "cqr": 85.3
+     "cqr": 84.1
     },
     {
      "name": "Jared Goff",
      "team": "LA",
-     "cqr": 81.6
+     "cqr": 80.3
     },
     {
      "name": "Tom Brady",
      "team": "NE",
-     "cqr": 80.3
+     "cqr": 79.2
     }
    ],
    "mvp": "Patrick Mahomes",
@@ -160,27 +160,27 @@
     {
      "name": "Lamar Jackson",
      "team": "BAL",
-     "cqr": 96.8
+     "cqr": 96.2
     },
     {
      "name": "Patrick Mahomes",
      "team": "KC",
-     "cqr": 92.8
+     "cqr": 92.1
     },
     {
      "name": "Ryan Tannehill",
      "team": "TEN",
-     "cqr": 91.0
+     "cqr": 90.4
     },
     {
      "name": "Drew Brees",
      "team": "NO",
-     "cqr": 90.7
+     "cqr": 90.3
     },
     {
      "name": "Dak Prescott",
      "team": "DAL",
-     "cqr": 89.0
+     "cqr": 87.6
     }
    ],
    "mvp": "Lamar Jackson",
@@ -192,27 +192,27 @@
     {
      "name": "Aaron Rodgers",
      "team": "GB",
-     "cqr": 92.7
+     "cqr": 92.0
     },
     {
      "name": "Patrick Mahomes",
      "team": "KC",
-     "cqr": 90.9
+     "cqr": 90.1
     },
     {
      "name": "Josh Allen",
      "team": "BUF",
-     "cqr": 87.3
+     "cqr": 86.1
     },
     {
      "name": "Ryan Tannehill",
      "team": "TEN",
-     "cqr": 85.6
+     "cqr": 84.5
     },
     {
      "name": "Deshaun Watson",
      "team": "HOU",
-     "cqr": 83.2
+     "cqr": 82.1
     }
    ],
    "mvp": "Aaron Rodgers",
@@ -224,27 +224,27 @@
     {
      "name": "Aaron Rodgers",
      "team": "GB",
-     "cqr": 89.8
+     "cqr": 88.7
     },
     {
      "name": "Tom Brady",
      "team": "TB",
-     "cqr": 87.2
-    },
-    {
-     "name": "Patrick Mahomes",
-     "team": "KC",
-     "cqr": 82.1
+     "cqr": 86.0
     },
     {
      "name": "Matthew Stafford",
      "team": "LA",
-     "cqr": 82.0
+     "cqr": 81.2
+    },
+    {
+     "name": "Patrick Mahomes",
+     "team": "KC",
+     "cqr": 80.5
     },
     {
      "name": "Justin Herbert",
      "team": "LAC",
-     "cqr": 81.2
+     "cqr": 80.4
     }
    ],
    "mvp": "Aaron Rodgers",
@@ -256,27 +256,27 @@
     {
      "name": "Patrick Mahomes",
      "team": "KC",
-     "cqr": 93.1
+     "cqr": 92.1
     },
     {
      "name": "Tua Tagovailoa",
      "team": "MIA",
-     "cqr": 89.9
+     "cqr": 89.2
     },
     {
      "name": "Jalen Hurts",
      "team": "PHI",
-     "cqr": 86.4
-    },
-    {
-     "name": "Jimmy Garoppolo",
-     "team": "SF",
-     "cqr": 83.7
+     "cqr": 85.0
     },
     {
      "name": "Josh Allen",
      "team": "BUF",
-     "cqr": 83.5
+     "cqr": 82.0
+    },
+    {
+     "name": "Jimmy Garoppolo",
+     "team": "SF",
+     "cqr": 81.6
     }
    ],
    "mvp": "Patrick Mahomes",
@@ -288,31 +288,31 @@
     {
      "name": "Brock Purdy",
      "team": "SF",
-     "cqr": 95.7
+     "cqr": 94.9
     },
     {
      "name": "Dak Prescott",
      "team": "DAL",
-     "cqr": 85.8
+     "cqr": 84.1
     },
     {
      "name": "Josh Allen",
      "team": "BUF",
-     "cqr": 85.3
+     "cqr": 84.1
     },
     {
      "name": "Tua Tagovailoa",
      "team": "MIA",
-     "cqr": 82.8
+     "cqr": 81.4
     },
     {
-     "name": "Lamar Jackson",
-     "team": "BAL",
-     "cqr": 81.3
+     "name": "Jared Goff",
+     "team": "DET",
+     "cqr": 80.6
     }
    ],
    "mvp": "Lamar Jackson",
-   "mvp_rank": 5
+   "mvp_rank": 6
   },
   {
    "season": 2024,
@@ -320,27 +320,27 @@
     {
      "name": "Lamar Jackson",
      "team": "BAL",
-     "cqr": 97.2
+     "cqr": 96.7
     },
     {
      "name": "Josh Allen",
      "team": "BUF",
-     "cqr": 92.7
+     "cqr": 91.3
     },
     {
      "name": "Jared Goff",
      "team": "DET",
-     "cqr": 88.6
+     "cqr": 87.1
     },
     {
      "name": "Jordan Love",
      "team": "GB",
-     "cqr": 82.7
+     "cqr": 81.3
     },
     {
      "name": "Joe Burrow",
      "team": "CIN",
-     "cqr": 78.3
+     "cqr": 76.5
     }
    ],
    "mvp": "Josh Allen",
@@ -352,27 +352,27 @@
     {
      "name": "Matthew Stafford",
      "team": "LA",
-     "cqr": 90.8
+     "cqr": 90.3
     },
     {
      "name": "Drake Maye",
      "team": "NE",
-     "cqr": 90.2
+     "cqr": 88.6
     },
     {
      "name": "Jordan Love",
      "team": "GB",
-     "cqr": 83.0
+     "cqr": 80.7
     },
     {
      "name": "Josh Allen",
      "team": "BUF",
-     "cqr": 82.1
+     "cqr": 80.5
     },
     {
      "name": "Jared Goff",
      "team": "DET",
-     "cqr": 80.6
+     "cqr": 80.0
     }
    ],
    "mvp": null,

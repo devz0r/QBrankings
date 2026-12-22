@@ -33,7 +33,9 @@ REGRESS_DROPBACKS = 50
 YOUNG_BONUS = 0.06        # added to last season's value for QBs in their 2nd-4th seasons
 PRIOR = {'vet': -0.083, 'first_round_rookie': -0.060, 'other_rookie': -0.187}
 LOOKBACK = 1
-MIN_EVIDENCE = 150        # rank only QBs with this much weighted evidence (this season + last season)
+MIN_EVIDENCE = 150        # list unranked QBs (injured, part-time) with this many dropbacks this season and last
+
+# Ranks go only to QBs who meet CQR's playing-time minimum this season (see build.py).
 
 
 def past_seasons(season: int, data_dir: str) -> dict:
@@ -45,7 +47,7 @@ def past_seasons(season: int, data_dir: str) -> dict:
             continue
         rows = [q for q in json.load(open(path))['qbs'] if q.get('value_raw') is not None and q.get('denom')]
         if rows:
-            out[k] = pd.DataFrame(rows).set_index('id')[['value_raw', 'denom']]
+            out[k] = pd.DataFrame(rows).set_index('id').reindex(columns=['value_raw', 'denom', 'se_raw'])
     return out
 
 
@@ -78,23 +80,27 @@ def is_young(qb: str, season: int, roster: pd.DataFrame) -> bool:
 
 
 def estimate(current: pd.DataFrame, season: int, roster: pd.DataFrame, data_dir: str) -> pd.DataFrame:
-    """`current` has value_raw and denom per QB id for this season so far."""
+    """`current` has value_raw, denom and optionally se_raw per QB id for this season so far."""
     past = past_seasons(season, data_dir).get(1)
     rows = []
     for qb, cur in current.iterrows():
         v, n = (0.0 if pd.isna(cur.value_raw) else float(cur.value_raw)), float(cur.denom or 0.0)
-        hist_num = hist_w = 0.0
+        hist_num = hist_w = hist_var = 0.0
         if past is not None and qb in past.index:
             h = HISTORY_WEIGHT * max(0.0, 1 - n / FADE_DROPBACKS)
             hist_w = h * float(past.at[qb, 'denom'])
             bonus = YOUNG_BONUS if is_young(qb, season, roster) else 0.0
             hist_num = hist_w * (float(past.at[qb, 'value_raw']) + bonus)
+            past_se = past.at[qb, 'se_raw']
+            hist_var = 0.0 if pd.isna(past_se) else (hist_w * float(past_se)) ** 2
         mu = PRIOR[prior_group(qb, season, roster)]
         total = n + hist_w + REGRESS_DROPBACKS
         value = (n * v + hist_num + REGRESS_DROPBACKS * mu) / total
+        now_se = 0.0 if pd.isna(cur.get('se_raw')) else float(cur['se_raw'])
+        se = ((n * now_se) ** 2 + hist_var) ** 0.5 / total
         # evidence counts last season at full weight, so ranking eligibility doesn't fade with the history weight
         evidence = n + (float(past.at[qb, 'denom']) if past is not None and qb in past.index else 0.0)
-        rows.append({'qb': qb, 'value': value, 'evidence': evidence,
+        rows.append({'qb': qb, 'value': value, 'se': se, 'evidence': evidence,
                      'share_season': n / total, 'share_history': hist_w / total})
     out = pd.DataFrame(rows).set_index('qb')
     out['cqr'] = cqr(out.value)
